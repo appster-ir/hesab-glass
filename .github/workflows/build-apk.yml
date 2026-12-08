@@ -1,4 +1,4 @@
-name: Build HesabGlass APK From ZIP
+name: Build Kasabe APK From ZIP
 
 on:
   push:
@@ -48,15 +48,19 @@ jobs:
             || curl -fsSL "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-Bold.ttf" -o assets/fonts/Vazirmatn-Bold.ttf \
             || curl -fsSL "https://raw.githubusercontent.com/google/fonts/raw/main/ofl/vazirmatn/static/Vazirmatn-Bold.ttf" -o assets/fonts/Vazirmatn-Bold.ttf
 
-      - name: Generate Android Platform Files
+      - name: Generate Android Platform Files & Apply Kasabe Icon
         working-directory: ${{ env.APP_DIR }}
         run: |
           if [ ! -d "android" ]; then
-            flutter create --platforms=android --project-name hesab_glass --org com.hesabglass /tmp/flutter_scaffold
+            flutter create --platforms=android --project-name kasabe --org ir.appster /tmp/flutter_scaffold
             cp -r /tmp/flutter_scaffold/android ./android
           fi
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          if [ -d "assets/android_icons" ]; then
+            cp -rf assets/android_icons/mipmap-* android/app/src/main/res/
+          fi
 
-      - name: Configure Android Permissions, Label & minSdk
+      - name: Configure Android Manifest, Label & minSdk
         working-directory: ${{ env.APP_DIR }}
         run: |
           python3 - <<'EOF'
@@ -73,7 +77,18 @@ jobs:
           if "android.permission.CAMERA" not in manifest:
               manifest = manifest.replace("<application", perms + "    <application", 1)
 
-          manifest = re.sub(r'android:label="[^"]*"', 'android:label="حساب‌گلس"', manifest, count=1)
+          if "<queries>" not in manifest:
+              queries = (
+                  '    <queries>\n'
+                  '        <intent>\n'
+                  '            <action android:name="android.intent.action.VIEW" />\n'
+                  '            <data android:scheme="https" />\n'
+                  '        </intent>\n'
+                  '    </queries>\n'
+              )
+              manifest = manifest.replace("</manifest>", queries + "</manifest>", 1)
+
+          manifest = re.sub(r'android:label="[^"]*"', 'android:label="کسبه"', manifest, count=1)
 
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(manifest)
@@ -119,7 +134,6 @@ jobs:
                           if new_txt != txt:
                               with open(fp, "w", encoding="utf-8") as f:
                                   f.write(new_txt)
-                              print("Bumped compileSdk to 36 in:", fp)
           EOF
 
       - name: Build Release APK
@@ -129,7 +143,7 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hesab-glass-release-apk
+          name: kasabe-release-apk
           path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
           
