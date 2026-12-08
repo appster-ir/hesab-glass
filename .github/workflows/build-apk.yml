@@ -89,11 +89,42 @@ jobs:
                       f.write(g)
           EOF
 
-      - name: Install Dependencies & Build Release APK
+      - name: Install Dependencies & Align Plugin compileSdk to 36
         working-directory: ${{ env.APP_DIR }}
         run: |
           flutter pub get
-          flutter build apk --release --no-tree-shake-icons
+          python3 - <<'EOF'
+          import os, re
+
+          cache_dirs = set()
+          if os.environ.get("PUB_CACHE"):
+              cache_dirs.add(os.environ["PUB_CACHE"])
+          cache_dirs.add(os.path.expanduser("~/.pub-cache"))
+
+          def bump(m):
+              prefix, ver = m.group(1), int(m.group(2))
+              return f"{prefix}36" if ver < 36 else m.group(0)
+
+          for base in cache_dirs:
+              hosted = os.path.join(base, "hosted")
+              if not os.path.isdir(hosted):
+                  continue
+              for root, _, files in os.walk(hosted):
+                  for fn in files:
+                      if fn in ("build.gradle", "build.gradle.kts"):
+                          fp = os.path.join(root, fn)
+                          with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                              txt = f.read()
+                          new_txt = re.sub(r'(\bcompileSdk(?:Version)?\s*(?:=|\(|\s)\s*)(\d{2})\b', bump, txt)
+                          if new_txt != txt:
+                              with open(fp, "w", encoding="utf-8") as f:
+                                  f.write(new_txt)
+                              print("Bumped compileSdk to 36 in:", fp)
+          EOF
+
+      - name: Build Release APK
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter build apk --release --no-tree-shake-icons
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
