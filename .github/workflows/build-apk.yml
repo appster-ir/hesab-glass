@@ -1,0 +1,104 @@
+name: Build HesabGlass APK From ZIP
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Unzip Project Automatically
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No .zip file found in repo root!"
+            exit 1
+          fi
+          echo "Using ZIP: $ZIP_FILE"
+          rm -rf work_app
+          mkdir -p work_app
+          unzip -oq "$ZIP_FILE" -d work_app
+          APP_DIR=$(dirname "$(find work_app -name pubspec.yaml | head -n 1)")
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+
+      - name: Download Vazirmatn Persian Fonts
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          mkdir -p assets/fonts
+          curl -fsSL "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf/Vazirmatn-Regular.ttf" -o assets/fonts/Vazirmatn-Regular.ttf \
+            || curl -fsSL "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-Regular.ttf" -o assets/fonts/Vazirmatn-Regular.ttf \
+            || curl -fsSL "https://raw.githubusercontent.com/google/fonts/raw/main/ofl/vazirmatn/static/Vazirmatn-Regular.ttf" -o assets/fonts/Vazirmatn-Regular.ttf
+          curl -fsSL "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf/Vazirmatn-Bold.ttf" -o assets/fonts/Vazirmatn-Bold.ttf \
+            || curl -fsSL "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-Bold.ttf" -o assets/fonts/Vazirmatn-Bold.ttf \
+            || curl -fsSL "https://raw.githubusercontent.com/google/fonts/raw/main/ofl/vazirmatn/static/Vazirmatn-Bold.ttf" -o assets/fonts/Vazirmatn-Bold.ttf
+
+      - name: Generate Android Platform Files
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --project-name hesab_glass --org com.hesabglass /tmp/flutter_scaffold
+            cp -r /tmp/flutter_scaffold/android ./android
+          fi
+
+      - name: Configure Android Permissions, Label & minSdk
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          python3 - <<'EOF'
+          import os, re
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = f.read()
+
+          perms = (
+              '    <uses-permission android:name="android.permission.CAMERA"/>\n'
+              '    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n'
+          )
+          if "android.permission.CAMERA" not in manifest:
+              manifest = manifest.replace("<application", perms + "    <application", 1)
+
+          manifest = re.sub(r'android:label="[^"]*"', 'android:label="حساب‌گلس"', manifest, count=1)
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(manifest)
+
+          for gradle_path in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
+              if os.path.exists(gradle_path):
+                  with open(gradle_path, "r", encoding="utf-8") as f:
+                      g = f.read()
+                  g = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 23', g)
+                  g = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 23', g)
+                  g = re.sub(r'minSdk\s+flutter\.minSdkVersion', 'minSdk 23', g)
+                  with open(gradle_path, "w", encoding="utf-8") as f:
+                      f.write(g)
+          EOF
+
+      - name: Install Dependencies & Build Release APK
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          flutter pub get
+          flutter build apk --release --no-tree-shake-icons
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hesab-glass-release-apk
+          path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+          
